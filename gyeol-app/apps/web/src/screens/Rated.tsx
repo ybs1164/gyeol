@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PUZZLE_STAGES, PASS, bestReply, correctMoves, dailyPuzzle, legal, puzzleNumber, puzzleValues, pickRated, ratedPuzzle, ratingDelta, result, stageBand,
   stageOf, recommendedPuzzleRating, type Player, type RatedPuzzle,
@@ -19,6 +19,8 @@ import { t } from '../i18n';
 import { connect, useOnline, webUrl } from '../lib/online';
 import { streak, solvedCount } from '../lib/puzzle-stats';
 import { usePuzzleBank } from '../lib/puzzle-bank';
+import { answerLines, attemptAt, wrongLine } from '../lib/puzzle-answer';
+import { AnswerMoves, AnswerPanel, useAnswerPositions, type AnswerView } from '../components/PuzzleAnswer';
 import type { Go } from '../App';
 
 const stageName = (n: number) => t(`stage.${n}`);
@@ -144,7 +146,7 @@ export function RatedHub({ go }: { go: Go }) {
   );
 }
 
-type Phase = 'solve' | 'reply' | 'demo' | 'done';
+type Phase = 'solve' | 'reply' | 'answer' | 'done';
 
 interface Outcome {
   solved: boolean;
@@ -228,6 +230,15 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
   const dailyAttemptFinished = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [rec, setRec] = useState(() => puzzleRating.get());
+  /** 이번 풀이에서 실수 뒤로 둔 수들(내 수와 상대 응수) */
+  const played = useRef<number[]>([]);
+  /** 내가 틀린 수의 반박(lines.wrong 의 번호) */
+  const [mine, setMine] = useState<number | null>(null);
+  const lines = useMemo(() => answerLines(puzzle), [puzzle]);
+  const puzzleStart = useMemo(() => startOf(puzzle), [puzzle]);
+  const [view, setView] = useState<AnswerView>({ pick: { kind: 'main' }, step: 0, playing: false });
+  const answerPositions = useAnswerPositions(puzzle, lines, view.pick, puzzleStart);
+  const shownStep = useRef(0);
 
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
@@ -269,7 +280,9 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
   const reply = (from: Position, then: (p: Position) => void) => {
     setPhase('reply');
     timer.current = setTimeout(() => {
-      const next = advance(from, bestReply(puzzle, from.board, from.player));
+      const answer = bestReply(puzzle, from.board, from.player);
+      played.current.push(answer);
+      const next = advance(from, answer);
       if (!next.last?.pass) {
         sound.place();
         sound.flip(next.last?.flipped?.length ?? 0);
@@ -283,6 +296,13 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
     const values = puzzleValues(puzzle, pos.board, pos.player);
     const ok = correctMoves(puzzle.kind, values).includes(a);
     const got = values.get(a);
+    if (!ok) {
+      // 정답 수순을 따라오다 틀렸으면 그 자리의 반박을 찾아 둔다
+      const at = attemptAt(puzzle, lines.main, played.current);
+      const w = at === null ? null : wrongLine(puzzle, lines, at, a);
+      setMine(w ? lines.wrong.indexOf(w) : null);
+    }
+    played.current.push(a);
     const next = advance(pos, a);
     if (a !== PASS) {
       sound.place();
@@ -322,36 +342,18 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
     clearTimeout(timer.current);
     setPos(startOf(puzzle));
     setOwnMoves(0);
+    played.current = [];
+    setMine(null);
     dailyAttemptFinished.current = false;
     setPhase('solve');
     setOutcome(null);
   };
 
-  /** 정답 수순을 처음부터 차례로 보여준다 (상대는 최선 응수). 레이팅과 무관 */
-  const showSolution = () => {
+  /** 해답 보기: 정답 수순(또는 내가 틀린 수의 반박)을 한 수씩 보여준다. 레이팅과 무관 */
+  const openAnswer = (pick: AnswerView['pick'] = { kind: 'main' }) => {
     clearTimeout(timer.current);
-    let p = startOf(puzzle);
-    let steps = 0;
-    setPos(p);
-    setOutcome(null);
-    setPhase('demo');
-    const step = () => {
-      if (result(p.board, p.player) !== 0 || (puzzle.format === 'move' && steps > 0)) {
-        setPhase('done');
-        return;
-      }
-      if (++steps > 2 * (25 - puzzle.board.filter(Boolean).length) + 1) throw new Error('검증된 풀이의 길이를 초과했습니다');
-      const winning = p.player === me ? correctMoves(puzzle.kind, puzzleValues(puzzle, p.board, p.player)) : [];
-      const a = p.player === me
-        ? steps === 1 && winning.includes(puzzle.source.playedMove) ? puzzle.source.playedMove : winning[0]
-        : bestReply(puzzle, p.board, p.player);
-      p = advance(p, a);
-      sound.place();
-      sound.flip(p.last?.flipped?.length ?? 0);
-      setPos(p);
-      timer.current = setTimeout(step, 1000);
-    };
-    timer.current = setTimeout(step, 500);
+    setView({ pick, step: 0, playing: true });
+    setPhase('answer');
   };
 
   const nextOne = () => {
@@ -361,6 +363,8 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
     setPuzzle(p);
     setPos(startOf(p));
     setOwnMoves(0);
+    played.current = [];
+    setMine(null);
     setPhase('solve');
     setOutcome(null);
   };
@@ -371,10 +375,23 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
   const mustPass = phase === 'solve' && legal(pos.board, pos.player)[0] === PASS;
   useAutoPass(pos, mustPass, () => move(PASS));
 
+  // 해답을 볼 때 판은 고른 갈래의 국면. 뒤로 갈 때는 애니메이션 없이 바로 보여준다
+  const answerPos = (() => {
+    if (phase !== 'answer') return null;
+    const p = answerPositions[Math.min(view.step, answerPositions.length - 1)];
+    return view.step === shownStep.current + 1 ? p : { ...p, animate: false };
+  })();
+  useEffect(() => { shownStep.current = view.step; }, [view.step, view.pick]);
+  useEffect(() => {
+    if (phase === 'answer' && view.step > 0 && view.playing) {
+      const q = answerPositions[view.step];
+      if (q && !q.last?.pass) { sound.place(); sound.flip(q.last?.flipped?.length ?? 0); }
+    }
+  }, [phase, view.step, view.pick]);
+  const shownLine = view.pick.kind === 'main' ? lines.main : view.pick.kind === 'wrong' ? lines.wrong[view.pick.index] : null;
+
   const status =
-    phase === 'demo'
-      ? t('rated.demo')
-      : phase === 'reply'
+    phase === 'reply'
       ? t('rated.replying', { opp: sideName(pos.player) })
       : mustPass
         ? t('game.mustPass')
@@ -411,23 +428,28 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
         </div>
       )}
 
-      <Score board={pos.board} turn={phase === 'done' ? null : pos.player} />
+      <Score board={(answerPos ?? pos).board} turn={phase === 'done' || phase === 'answer' ? null : pos.player} />
         </>
       }
-      side={<p className="kbd-hint">{t('keys.board')}</p>}
+      side={phase === 'answer'
+        ? <AnswerMoves puzzle={puzzle} positions={answerPositions} view={view} setView={setView} line={shownLine} />
+        : <p className="kbd-hint">{t('keys.board')}</p>}
+      moves={phase === 'answer' ? <AnswerMoves puzzle={puzzle} positions={answerPositions} view={view} setView={setView} line={shownLine} /> : undefined}
       board={
       <Board
         key={puzzle.id}
-        pos={pos}
+        pos={answerPos ?? pos}
         interactive={phase === 'solve' && !mustPass}
         onMove={move}
         onStage={setStage}
-        showLast={pos.action !== undefined}
+        showLast={(answerPos ?? pos).action !== undefined}
+        {...(phase === 'answer' ? { showCoordinates: true } : {})}
       />
       }
       below={
         <>
-      {phase !== 'done' && <p className="status">{status}</p>}
+      {phase !== 'done' && phase !== 'answer' && <p className="status">{status}</p>}
+      {phase === 'answer' && <AnswerPanel puzzle={puzzle} lines={lines} view={view} setView={setView} positions={answerPositions} mine={mine} />}
 
       {phase === 'done' && !outcome && <p className="status">{t(daily && day.solved ? 'puzzle.completed' : 'rated.demoDone')}</p>}
       {phase === 'done' && outcome && (
@@ -444,6 +466,9 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
             )}
           </div>
           {outcome.keep && <p className="small">{keepExplain(puzzle, outcome)}</p>}
+          {!outcome.solved && mine !== null && (
+            <button className="text-btn" onClick={() => openAnswer({ kind: 'wrong', index: mine })}>{t('answer.seeMine')}</button>
+          )}
           {stageUp && outcome.after && (
             <p className="stage-up">
               <StageBadge n={stageOf(outcome.after.rating).n} size={26} />
@@ -461,15 +486,15 @@ function RatedSolveReady({ go, stage: stageParam, daily }: SolveProps) {
         <div><b>{streak()}</b><span>{t('puzzle.streak')}</span></div>
         <div><b>{solvedCount()}</b><span>{t('puzzle.solved')}</span></div>
       </div>}
-      {phase === 'done' && (
+      {(phase === 'done' || phase === 'answer') && (
         <div className="actions rated-actions">
           <div className="row2">
             <button className="btn" onClick={reset}>
               {t('rated.retry')}
             </button>
-            <button className="btn" onClick={showSolution}>
-              {t('rated.showSolution')}
-            </button>
+            {phase === 'answer'
+              ? <button className="btn" onClick={() => { setView({ ...view, playing: false }); setPhase('done'); }}>{t('answer.back')}</button>
+              : <button className="btn" onClick={() => openAnswer()}>{t('rated.showSolution')}</button>}
           </div>
           {daily && day.solved && <button className="btn" onClick={shareDaily}>{t('btn.share')}</button>}
           <button className="btn primary play" onClick={daily ? daily.onMore : nextOne}>

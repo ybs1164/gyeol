@@ -6,7 +6,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { PUZZLE_BANK_SCHEMA, uniqueProofProblem, type PuzzleBankFile } from '@gyeol/core';
+import { PUZZLE_BANK_SCHEMA, uniqueProofProblem, withCheckedSolution, type PuzzleBankFile } from '@gyeol/core';
 
 interface Cached { stamp: string; etag: string; body: Buffer; gzip: Buffer; count: number }
 
@@ -19,9 +19,12 @@ export function puzzleBankRoute(file: string | null) {
     if (cached?.stamp === stamp) return cached;
     const bank = JSON.parse(readFileSync(file, 'utf8')) as PuzzleBankFile;
     if (bank.schema !== PUZZLE_BANK_SCHEMA || !Array.isArray(bank.puzzles)) throw new Error('Unknown puzzle bank schema');
-    const puzzles = bank.puzzles.filter((p) => !uniqueProofProblem(p));
+    // 해답이 어긋난 문제는 해답만 빼고 내보낸다(앱은 저장된 풀이만으로 정답을 보여준다)
+    const checked = bank.puzzles.filter((p) => !uniqueProofProblem(p));
+    const puzzles = checked.map(withCheckedSolution);
     if (!puzzles.length) return null;
-    const body = Buffer.from(JSON.stringify(puzzles.length === bank.puzzles.length ? bank : { ...bank, puzzles }));
+    const same = puzzles.length === bank.puzzles.length && puzzles.every((p, i) => p === bank.puzzles[i]);
+    const body = Buffer.from(JSON.stringify(same ? bank : { ...bank, puzzles }));
     cached = { stamp, etag: `"${bank.version}-${puzzles.length}"`, body, gzip: gzipSync(body), count: puzzles.length };
     return cached;
   };

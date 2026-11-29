@@ -8,6 +8,7 @@ export * from './rated';
 export * from './puzzle-scale';
 export * from './record-types';
 export * from './unique-puzzle';
+export * from './puzzle-solution';
 export * from './lessons';
 export * from './protocol';
 export * from './symmetry';

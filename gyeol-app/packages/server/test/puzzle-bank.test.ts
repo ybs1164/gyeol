@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { uniqueProofProblem, type PuzzleBankFile } from '@gyeol/core';
 import { createServer } from '../src/server';
-import { assignRatings, mineGame, mineKeep, minePuzzles, readArchive } from '../src/puzzle-miner';
-import { KEEP_PUZZLE_CRITERIA, apply, legal, keepPuzzleProblem, buildKeepPuzzle, bruteForceProblem, mistakeProblem, type RecordPuzzleData } from '@gyeol/core';
+import { assignRatings, mineGame, mineKeep, minePuzzles, readArchive, solvePuzzle } from '../src/puzzle-miner';
+import { ExactEndgame, KEEP_PUZZLE_CRITERIA, SOLUTION_VERSION, exactSolution, apply, legal, keepPuzzleProblem, buildKeepPuzzle, bruteForceProblem, mistakeProblem, result, solutionProblem, type Board, type RecordPuzzleData } from '@gyeol/core';
 
 const fixture = JSON.parse(readFileSync(new URL('../../core/test/puzzle-bank.fixture.json', import.meta.url), 'utf8')) as PuzzleBankFile;
 const archivePath = fileURLToPath(new URL('../../../tools/record-puzzles/source-games.json', import.meta.url));
@@ -46,9 +46,14 @@ describe('서버 퍼즐 생성기', () => {
       expect(mistakeProblem(p), p.id).toBeNull();
       // 상대가 실수 전 판에서 그 수를 두면 문제 판이 된다
       expect(apply(p.mistake!.board, -p.player as 1 | -1, p.mistake!.action).board).toEqual(p.board);
+      // 모든 문제에 종국까지 확인한 해답이 붙는다
+      expect(p.solution?.version, p.id).toBe(SOLUTION_VERSION);
+      expect(solutionProblem(p), p.id).toBeNull();
     }
+    expect(first.solutions).toMatchObject({ with: first.puzzles, without: 0, added: first.puzzles, conflicts: [] });
     const second = await minePuzzles({ archive, state: join(dir, 'state') });
     expect(second.newGames).toBe(0);
+    expect(second.solutions.added).toBe(0);
     expect(second.version).toBe(first.version);
   }, 300_000);
   test('기준이 바뀌어 다시 발췌하는 중에는 끝날 때까지 이전 은행을 그대로 둔다', async () => {
@@ -146,6 +151,38 @@ describe('한 수 문제(유리함을 지키는 단 하나의 수)', () => {
   });
 });
 
+describe('AI 판정 문제의 해답', () => {
+  /** 정책은 고르게, 가치는 0인 가짜 신경망(남은 9장 이하는 해답이 곧바로 종국 계산으로 이어져 신경망 값이 쓰이지 않는다) */
+  const ai = { model: 'test', confirmSims: 8, predict: async (b: Board) => ({ priors: new Float32Array(legal(b, 1).length).fill(1), value: 0 }) };
+  const base = fixture.puzzles.find((q) => q.format === 'move')!;
+  const actions = legal(base.board, base.player);
+  const boards = actions.map((a) => apply(base.board, base.player, a).board.join(','));
+  const asAi = (target: string) => {
+    const built = buildKeepPuzzle(base.board, base.player, {
+      id: base.id, judge: 'ai', evals: new Map(actions.map((a, i) => [a, boards[i] === target ? 0.7 : 0.4])), source: base.source, raw: 10, model: 'test',
+    });
+    if (typeof built === 'string') throw new Error(built);
+    return built;
+  };
+  test('정답 뒤를 종국 계산으로 잇고, 그럴듯한 오답 셋의 반박을 남긴다', async () => {
+    const win = boards[base.proof[0][1].findIndex(([, v]) => v > 0)];
+    const p = asAi(win);
+    const solved = await solvePuzzle(p, { nodes: 2_000_000, verifyBudget: 3_000_000, ai });
+    if (typeof solved === 'string') throw new Error(solved);
+    const q = { ...p, solution: solved.solution };
+    expect(solutionProblem(q)).toBeNull();
+    expect(q.solution.main.exactFrom).toBe(1);
+    expect(q.solution.main.margin!).toBeGreaterThan(0);
+    expect(q.solution.refutations.length).toBe(3);
+  });
+  test('AI가 고른 정답이 종국 계산으로 지는 수면 conflict', async () => {
+    const losing = boards.find((b, i) => base.proof[0][1][i][1] < 0 && !result(b.split(',').map(Number), -base.player as 1 | -1));
+    expect(losing).toBeTruthy();
+    expect(await solvePuzzle(asAi(losing!), { nodes: 2_000_000, verifyBudget: 3_000_000, ai })).toBe('conflict');
+    expect(await solvePuzzle(asAi(losing!), { nodes: 2_000_000, verifyBudget: 3_000_000 })).toBe('no-ai');
+  });
+});
+
 describe('GET /api/puzzles', () => {
   test('은행을 CORS·ETag와 함께 내려주고, 바뀌지 않았으면 304', async () => {
     const dir = temp();
@@ -169,6 +206,14 @@ describe('GET /api/puzzles', () => {
     writeFileSync(file, JSON.stringify(broken));
     const filtered = (await (await fetch(`http://127.0.0.1:${port}/api/puzzles`)).json()) as PuzzleBankFile;
     expect(filtered.puzzles.length).toBe(fixture.puzzles.length - 1);
+    // 해답이 어긋난 문제는 문제를 두고 해답만 뺀다
+    const withSolutions = structuredClone(fixture);
+    withSolutions.puzzles = withSolutions.puzzles.map((p) => ({ ...p, solution: exactSolution(p, new ExactEndgame(5_000_000)) }));
+    withSolutions.puzzles[1].solution!.main.margin! += 1;
+    writeFileSync(file, JSON.stringify(withSolutions));
+    const served = (await (await fetch(`http://127.0.0.1:${port}/api/puzzles`)).json()) as PuzzleBankFile;
+    expect(served.puzzles.length).toBe(fixture.puzzles.length);
+    expect(served.puzzles.map((p) => p.solution !== undefined)).toEqual(withSolutions.puzzles.map((_, i) => i !== 1));
   });
   test('은행이 아직 없으면 503', async () => {
     const s = createServer({ port: 0, host: '127.0.0.1', dbPath: null, createDatabase: true, puzzleBank: join(temp(), 'missing.json') });

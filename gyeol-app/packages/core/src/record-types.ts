@@ -25,6 +25,28 @@ export interface RecordPuzzleData {
   model?: string;
   /** 이 국면을 만든 상대의 직전 실수. 퍼즐은 이 실수를 응징하는 문제다. */
   mistake?: PuzzleMistake;
+  /** 해답 보기용 수순: 정답 수순과 오답마다의 반박 수순. 없으면 앱이 저장된 풀이(proof)만으로 보여준다. */
+  solution?: PuzzleSolution;
+}
+
+/**
+ * 한 갈래 수순. moves 는 시작 국면부터 차례로 둔 수(패스 포함)이고, values[i] 는 moves[i] 를 둔 직후 푸는 쪽 기준 평가다.
+ * - i < exactFrom: AI 탐색 승률(0..1). 추정이다.
+ * - i >= exactFrom: 종국까지 계산한 타일 차이(양쪽 최선). 최선 수순 위에서는 값이 끝까지 같다.
+ * margin 은 수순이 종국까지 갔을 때만 있는 최종 타일 차이(푸는 쪽 기준)다.
+ */
+export interface SolutionLine {
+  moves: number[];
+  values: number[];
+  exactFrom: number;
+  margin?: number;
+}
+/** 오답 하나의 반박: 정답 수순을 at 수까지 둔 국면에서 moves[0](오답)을 두면 상대가 이렇게 받는다. */
+export interface PuzzleRefutation extends SolutionLine { at: number }
+export interface PuzzleSolution {
+  version: number;
+  main: SolutionLine;
+  refutations: PuzzleRefutation[];
 }
 
 /**

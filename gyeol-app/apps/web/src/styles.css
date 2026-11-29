@@ -2516,6 +2516,46 @@ button {
   gap: 10px;
 }
 
+/* 퍼즐 해답 보기 */
+.panel.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.panel.answer p {
+  margin: 0;
+}
+
+.answer-step {
+  min-height: 1.5em;
+  font-weight: 700;
+}
+
+.answer-step .move-code {
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-others {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.answer-others select {
+  min-width: 0;
+  max-width: 60%;
+  height: 34px;
+  padding: 0 8px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
 /* ---------- 마우스 · 키보드 ----------
    포커스 테두리는 키보드로 옮겼을 때만(:focus-visible). 호버는 마우스가 있는 기기에서만 —
    터치 기기에 눌렀던 자리의 호버가 남지 않게. 그림자 없이 테두리와 바탕색만 바꾼다 */

@@ -26,9 +26,10 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ExactEndgame, KEEP_PUZZLE_CRITERIA, MISTAKE_CRITERIA, PASS, PUZZLE_BANK_SCHEMA, PUZZLE_SCALE, TOTAL_TILES, UNIQUE_PUZZLE_CRITERIA, apply, bruteForceProblem,
-  buildKeepPuzzle, canonical, extractUniquePuzzle, initial, isLegal, legal, puzzleSymmetryKey, result, tileCount, uniqueProofProblem, winner,
-  type Board, type Player, type PuzzleBankFile, type PuzzleMistake, type RecordPuzzleData,
+  ExactEndgame, KEEP_PUZZLE_CRITERIA, MISTAKE_CRITERIA, PASS, PUZZLE_BANK_SCHEMA, PUZZLE_SCALE, SOLUTION_VERSION, TOTAL_TILES, UNIQUE_PUZZLE_CRITERIA, apply,
+  bruteForceProblem, buildKeepPuzzle, canonical, exactContinuation, exactSolution, exactSolutionProblem, exhaustiveValue, extractUniquePuzzle, initial, isLegal,
+  legal, margin, puzzleSymmetryKey, result, solutionProblem, tileCount, uniqueProofProblem, winner,
+  type Board, type Player, type PuzzleBankFile, type PuzzleMistake, type PuzzleRefutation, type PuzzleSolution, type RecordPuzzleData, type SolutionLine,
 } from '@gyeol/core';
 import { search, type Predict } from '@gyeol/ai';
 
@@ -83,6 +84,8 @@ export interface PuzzleMineOptions {
   /** 한 수 문제를 만들지 않으려면 false */
   keep?: boolean;
   ai?: KeepAi;
+  /** 해답 수순(종국 계산)의 노드 한도 */
+  solutionNodes?: number;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -98,6 +101,8 @@ interface State {
   criteriaVersion: string;
   maxRemaining: number;
   games: Record<string, GameEntry>;
+  /** 해답을 만들지 못한 문제: ID → "해답 버전:이유". 같은 버전에서는 다시 시도하지 않는다 */
+  solutionFailures?: Record<string, string>;
 }
 export interface PuzzleMineReport {
   out: string;
@@ -112,6 +117,8 @@ export interface PuzzleMineReport {
   sources: Record<string, number>;
   rejected: Record<string, number>;
   stages: { n: number; lo: number; hi: number; count: number }[];
+  /** 해답: 붙은 문제, 아직 없는 문제, 이번에 만든 문제, 만들지 못한 이유별 수, 해답이 판정과 어긋나 뺀 문제 */
+  solutions: { with: number; without: number; added: number; failed: Record<string, number>; conflicts: string[] };
   seconds: number;
 }
 
@@ -415,6 +422,107 @@ export async function mineKeep(game: SourceGame, opts: { exactNodes: number; ver
   return out;
 }
 
+/** AI 판정 문제의 해답: 정답·오답 뒤로 보여줄 착수 수(패스 제외)와 반박을 보여줄 오답 수 */
+const AI_LINE_PLACEMENTS = 6;
+const AI_REFUTATIONS = 3;
+const limitError = (error: unknown) => error instanceof Error && error.message === 'Exact endgame node limit exceeded';
+
+/**
+ * AI 판정 문제의 한 갈래: first 를 둔 뒤 양쪽이 AI 탐색의 추천 수를 둔다. 남은 타일이 종국 계산 범위에 들면 그 뒤는 종국까지
+ * 정확한 최선 수순으로 잇는다(계산 한도를 넘으면 AI로 계속).
+ */
+async function aiLine(board: Board, solverSide: Player, first: number, firstRate: number, ai: KeepAi, exactNodes: number): Promise<SolutionLine> {
+  let state = apply(board, solverSide, first).board, t = -solverSide as Player;
+  if (result(state, t)) return { moves: [first], values: [margin(state) * solverSide], exactFrom: 0, margin: margin(state) * solverSide };
+  const moves = [first], values = [firstRate];
+  const sims = ai.confirmSims ?? 512;
+  let placements = 1;
+  while (!result(state, t)) {
+    if (TOTAL_TILES - tileCount(state) <= KEEP_PUZZLE_CRITERIA.exactMaxRemaining) {
+      try {
+        const tail = exactContinuation(state, t, solverSide, new ExactEndgame(exactNodes));
+        return { moves: [...moves, ...tail.moves], values: [...values, ...tail.values], exactFrom: moves.length, margin: tail.margin };
+      } catch (error) { if (!limitError(error)) throw error; }
+    }
+    if (placements >= AI_LINE_PLACEMENTS) return { moves, values, exactFrom: moves.length };
+    const r = await search(canonical(state, t), sims, ai.predict, { details: 'none', random: () => 0 });
+    moves.push(r.action);
+    values.push(t === solverSide ? (1 + r.value) / 2 : (1 - r.value) / 2);
+    if (r.action !== PASS) placements++;
+    state = apply(state, t, r.action).board;
+    t = -t as Player;
+  }
+  return { moves, values, exactFrom: moves.length, margin: margin(state) * solverSide };
+}
+
+/** AI 판정 문제의 해답. 오답은 신경망이 가장 그럴듯하게 본(정책 확률이 높은) 결과 판부터 AI_REFUTATIONS 개 */
+async function aiSolution(p: RecordPuzzleData, ai: KeepAi, exactNodes: number): Promise<PuzzleSolution> {
+  const evals = new Map(p.evals);
+  const root = p.proof[0][1];
+  const correct = root.filter(([, v]) => v > 0).map(([a]) => a);
+  const first = correct.includes(p.source.playedMove) ? p.source.playedMove : correct[0];
+  const main = await aiLine(p.board, p.player, first, evals.get(first)!, ai, exactNodes);
+  const right = apply(p.board, p.player, first).board.join(',');
+  const { priors } = await ai.predict(canonical(p.board, p.player));
+  const actions = legal(p.board, p.player);
+  if (priors.length !== actions.length) throw new Error(`Policy size mismatch for ${p.id}`);
+  const groups = new Map<string, { a: number; prior: number }>();
+  actions.forEach((a, i) => {
+    const key = apply(p.board, p.player, a).board.join(',');
+    if (key === right) return;
+    const g = groups.get(key);
+    if (g) g.prior += priors[i]; else groups.set(key, { a, prior: priors[i] });
+  });
+  const tempting = [...groups.values()].sort((x, y) => y.prior - x.prior || x.a - y.a).slice(0, AI_REFUTATIONS);
+  const refutations: PuzzleRefutation[] = [];
+  for (const g of tempting) refutations.push({ at: 0, ...(await aiLine(p.board, p.player, g.a, evals.get(g.a)!, ai, exactNodes)) });
+  return { version: SOLUTION_VERSION, main, refutations };
+}
+
+type SolveOutcome = { solution: PuzzleSolution } | 'solution-limit' | 'verify-budget' | 'no-ai' | 'conflict';
+
+/**
+ * 한 문제의 해답을 만들고 다른 탐색으로 확인한다. 생성기와 확인이 어긋나면 예외(은행을 쓰지 않는다).
+ * conflict: AI 판정 문제에서, 정답이나 오답 바로 뒤를 종국까지 계산했더니 AI 판정과 반대로 나왔다(정답이 진다, 오답이 이긴다).
+ */
+export async function solvePuzzle(p: RecordPuzzleData, opts: { nodes: number; verifyBudget: number; ai?: KeepAi }): Promise<SolveOutcome> {
+  const exact = p.format !== 'move' || p.judge === 'exact';
+  let solution: PuzzleSolution;
+  try {
+    if (exact) solution = exactSolution(p, new ExactEndgame(opts.nodes));
+    else if (!opts.ai) return 'no-ai';
+    else solution = await aiSolution(p, opts.ai, opts.nodes);
+  } catch (error) {
+    if (limitError(error)) return 'solution-limit';
+    throw error;
+  }
+  const solved = { ...p, solution };
+  const shape = solutionProblem(solved);
+  if (shape) throw new Error(`Generator produced an invalid solution (${shape}) for ${p.id}`);
+  // 종국 계산 구간을 다른 탐색으로 다시 계산: 작은 국면은 가지치기 없는 전수 탐색, 큰 국면은 새 탐색(타일 차이 전체 창)
+  let disagree: string | null = null;
+  const small = TOTAL_TILES - tileCount(p.board) <= 6;
+  try {
+    disagree = exactSolutionProblem(solved, small ? exhaustiveValue(opts.verifyBudget) : (() => { const again = new ExactEndgame(opts.nodes * 2); return (b: Board, t: Player) => again.value(b, t); })());
+  } catch (error) {
+    if (!(error instanceof Error && error.message === 'budget') && !limitError(error)) throw error;
+    try {
+      const again = new ExactEndgame(opts.nodes * 2);
+      disagree = exactSolutionProblem(solved, (b, t) => again.value(b, t));
+    } catch (inner) {
+      if (limitError(inner)) return 'verify-budget';
+      throw inner;
+    }
+  }
+  if (disagree) throw new Error(`Independent search disagrees with the solution (${disagree}) for ${p.id}`);
+  if (!exact) {
+    const decided = (line: SolutionLine) => line.exactFrom <= 1 && line.margin !== undefined;
+    if (decided(solution.main) && solution.main.margin! < 0) return 'conflict';
+    if (solution.refutations.some((r) => decided(r) && r.margin! > 0)) return 'conflict';
+  }
+  return { solution };
+}
+
 /** 쉬운 문제부터 8단계 점수 구간에 고르게 나눈다(기존 실전 퍼즐 은행과 같은 방식). */
 export function assignRatings(puzzles: RecordPuzzleData[]): RecordPuzzleData[] {
   const sorted = [...puzzles].sort((a, b) => a.raw - b.raw || a.id.localeCompare(b.id));
@@ -478,6 +586,27 @@ export async function minePuzzles(options: PuzzleMineOptions): Promise<PuzzleMin
     for (const [r, n] of Object.entries(entry.keep.rejected)) rejected[r] = (rejected[r] ?? 0) + n;
     for (const p of entry.keep.puzzles) if (!unique.has(p.id)) unique.set(p.id, p);
   }
+  // 해답: 아직 없는 문제만 만든다(남은 시간 안에서). 못 만든 문제는 해답 없이 내보내고, 같은 해답 버전에서는 다시 시도하지 않는다
+  const failures = state.solutionFailures ??= {};
+  const solutionNodes = options.solutionNodes ?? 20_000_000;
+  let added = 0, tried = 0;
+  for (const p of unique.values()) {
+    if (p.solution?.version === SOLUTION_VERSION || failures[p.id]?.startsWith(`${SOLUTION_VERSION}:`)) continue;
+    if (now() > deadline) break;
+    const solved = await solvePuzzle(p, { nodes: solutionNodes, verifyBudget, ai: options.ai });
+    if (solved === 'no-ai') continue;
+    if (typeof solved === 'string') { failures[p.id] = `${SOLUTION_VERSION}:${solved}`; delete p.solution; }
+    else { p.solution = solved.solution; delete failures[p.id]; added++; }
+    if (++tried % 10 === 0) writeAtomic(stateFile, JSON.stringify(state));
+  }
+  writeAtomic(stateFile, JSON.stringify(state));
+  // AI 판정과 종국 계산이 어긋난 문제는 정답을 보여줄 수 없으므로 은행에서 뺀다
+  const conflicts = [...unique.keys()].filter((id) => failures[id] === `${SOLUTION_VERSION}:conflict`).sort();
+  for (const id of conflicts) unique.delete(id);
+  const failed: Record<string, number> = {};
+  for (const id of unique.keys()) { const f = failures[id]; if (f?.startsWith(`${SOLUTION_VERSION}:`)) { const r = f.slice(f.indexOf(':') + 1); failed[r] = (failed[r] ?? 0) + 1; } }
+  const withSolution = [...unique.values()].filter((p) => p.solution?.version === SOLUTION_VERSION).length;
+
   const puzzles = assignRatings([...unique.values()]);
   const version = digest(JSON.stringify(puzzles)).slice(0, 16);
   const sources = {
@@ -491,6 +620,7 @@ export async function minePuzzles(options: PuzzleMineOptions): Promise<PuzzleMin
     criteria: {
       line: { ...UNIQUE_PUZZLE_CRITERIA, maxRemaining, solution: 'exactly one winning resulting board at every solver turn against every equally strong defense', verifiedBy: 'exhaustive minimax without pruning' },
       keep: { ...KEEP_PUZZLE_CRITERIA, tier: keepOn ? keepTier : 'off', solution: 'exactly one move keeps the advantage (forced win when exact; AI win rate otherwise)' },
+      solution: { version: SOLUTION_VERSION, aiLinePlacements: AI_LINE_PLACEMENTS, aiRefutations: AI_REFUTATIONS, rule: 'main line and refutations; exact segments are best play for both sides, re-checked by an independent search' },
       mistake: { ...MISTAKE_CRITERIA, rule: 'starts right after the opponent mistake: a win or draw thrown into a forced loss (exact), or an AI win-rate drop of at least aiMinDrop (ai)' },
     },
     sources, puzzles,
@@ -506,6 +636,7 @@ export async function minePuzzles(options: PuzzleMineOptions): Promise<PuzzleMin
       const hi = floors[i + 1] ?? PUZZLE_SCALE.puzzleMax;
       return { n: i + 1, lo, hi, count: puzzles.filter((p) => p.rating >= lo && p.rating < hi).length };
     }),
+    solutions: { with: withSolution, without: puzzles.length - withSolution, added, failed, conflicts },
     seconds: Math.round((now() - started) / 1000),
   };
 }

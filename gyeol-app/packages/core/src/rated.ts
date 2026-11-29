@@ -4,6 +4,7 @@ import { pick } from './random';
 import { result, type Board, type Player } from './rules';
 import type { RecordKind, RecordPuzzleData } from './record-types';
 import { uniqueProofProblem } from './unique-puzzle';
+import { withCheckedSolution } from './puzzle-solution';
 
 export type RatedKind = RecordKind;
 export type RatedPuzzle = RecordPuzzleData;
@@ -38,7 +39,9 @@ const proofs = new WeakMap<RatedPuzzle, Map<string, [number, number][]>>();
  */
 export function loadPuzzleBank(file: PuzzleBankFile): number {
   if (file?.schema !== PUZZLE_BANK_SCHEMA || !Array.isArray(file.puzzles)) throw new Error('알 수 없는 퍼즐 은행 형식');
-  const accepted = file.puzzles.filter((p) => p && typeof p.id === 'string' && p.id.startsWith('rp-') && RATED_KINDS.includes(p.kind) && !uniqueProofProblem(p));
+  // 해답 수순이 어긋나면 문제는 두고 해답만 뺀다
+  const accepted = file.puzzles.filter((p) => p && typeof p.id === 'string' && p.id.startsWith('rp-') && RATED_KINDS.includes(p.kind) && !uniqueProofProblem(p))
+    .map(withCheckedSolution);
   if (!accepted.length) throw new Error('검증된 퍼즐이 없습니다');
   loaded = accepted;
   loadedVersion = file.version;
