@@ -140,7 +140,10 @@ class NNetWrapper(NeuralNet):
 
     def save_checkpoint(self, folder='checkpoint', filename='checkpoint.pth.tar'):
         os.makedirs(folder, exist_ok=True)
-        torch.save({'state_dict': self.nnet.state_dict()}, os.path.join(folder, filename))
+        path = os.path.join(folder, filename)
+        # 쓰는 도중 중단돼도 이전 체크포인트가 남도록 다 쓴 뒤 교체한다
+        torch.save({'state_dict': self.nnet.state_dict()}, path + '.pending')
+        os.replace(path + '.pending', path)
 
     def load_checkpoint(self, folder='checkpoint', filename='checkpoint.pth.tar'):
         filepath = os.path.join(folder, filename)

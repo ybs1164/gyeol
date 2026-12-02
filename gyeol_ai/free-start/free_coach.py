@@ -33,13 +33,17 @@ class FreeStartCoach(Coach):
         examples, actions = [], []
         board, player = self.game.getInitBoard(), 1
         opening = None
+        # In this share of self-play games the second placement is uniform over all legal layouts,
+        # so the value head also learns layouts the setup policy would not pick.
+        setup_random = (random_opponent is None
+                        and np.random.random() < float(self.args.get('setupExplore', 0) or 0))
         while True:
             canonical = self.game.getCanonicalForm(board, player)
             pi = self.mcts.getActionProb(canonical, temp=1)
             for b, p in self.game.getSymmetries(canonical, pi):
                 idx = np.flatnonzero(p)
                 examples.append((b, player, (idx.astype(np.int16), p[idx].astype(np.float32))))
-            if player == random_opponent:
+            if player == random_opponent or (setup_random and len(actions) == 1):
                 action = int(np.random.choice(np.flatnonzero(self.game.getValidMoves(board, player))))
             elif len(actions) + 1 < self.args.tempThreshold:
                 action = int(np.random.choice(len(pi), p=pi))
@@ -52,7 +56,11 @@ class FreeStartCoach(Coach):
             result = self.game.getGameEnded(board, 1)
             if result:
                 variants = [L.recenter(L.transform_board(opening, s)) for s in L.SYMMETRIES]
+                if setup_random:
+                    # Results after a random layout say nothing about the value of choosing one.
+                    examples = [e for e in examples if np.count_nonzero(e[0]) >= 2]
                 record = dict(session=self.session_id, random_opponent=random_opponent,
+                              setup_random=setup_random,
                               opening_key=min(b.tobytes() for b in variants).hex(),
                               opening=opening.tolist(), actions=actions,
                               result=float(result), margin=int(np.sign(board).sum()),

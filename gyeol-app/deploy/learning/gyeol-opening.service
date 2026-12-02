@@ -1,0 +1,22 @@
+[Unit]
+Description=GYEOL opening search: one-tile start self-play training (never deploys a model)
+After=gyeol.service
+
+[Service]
+Type=oneshot
+User=gyeol-train
+Group=gyeol-train
+# 매일 밤 학습 회차가 돌고 있으면 건너뛴다(그 회차가 시작될 때 이 서비스를 멈춘다)
+ExecCondition=/bin/sh -c '! systemctl is-active --quiet gyeol-learning.service'
+ExecStart=/opt/gyeol-training/repo/gyeol-app/deploy/learning/opening.sh
+# 게임 서버(CPUWeight 기본 100)가 항상 먼저 CPU를 쓴다
+Nice=19
+CPUWeight=1
+IOSchedulingClass=idle
+MemoryMax=2G
+TimeoutStartSec=8h
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/gyeol-training

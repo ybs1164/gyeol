@@ -66,6 +66,21 @@ python facing-free-start/evaluate.py --output facing-free-start/evaluations/my-r
 
 2026-10-24 초기 가중치의 [168개 배치 가치 선별](evaluations/initial-screen-20261024/REPORT.md)과 [4개 배치의 예비 비교](evaluations/initial-pilot-20261024/REPORT.md)를 저장했습니다. 수당 100회·배치당 8국에서 선공 승률은 기존 배치 11이 75%, 후보 136이 37.5%, 후보 138·139가 각각 25%였습니다. 136은 표본상 50%에 가장 가깝지만 95% 구간이 넓으므로 동등한 배치라고 확정할 수 없습니다. 배치 선택 정책을 학습하기 전의 예비 결과입니다.
 
+## 서버에서 이어 학습 (2026-12)
+
+Oracle 서버의 `gyeol-opening` 서비스가 배포 모델(`5bcbf837`)에서 출발해 이 규칙으로 계속 학습한다. 설치·운영은 [`gyeol-app/deploy/learning/README.md`](../../gyeol-app/deploy/learning/README.md#1장-시작-배치-탐색-학습-gyeol-opening).
+
+```bash
+python facing-free-start/main.py --checkpoint <폴더> --hours 3 --games 100 --sims 100 \
+  --setup-explore 0.25 --arena-games 40 --threads 1
+python facing-free-start/report_training.py --checkpoint <폴더> --out <보고서 폴더>
+```
+
+- `--setup-explore`: 이 비율의 자가대국은 갈색이 두 번째 타일을 합법 배치 320개 중 무작위로 놓는다. 정책이 고르지 않는 배치의 가치도 배우게 하려는 것이다. 이 판에서 타일이 0~1장인 국면은 학습 정답에서 뺀다(무작위 선택의 결과가 배치 선택의 가치를 왜곡하므로). `opening_games.jsonl`에 `setup_random`으로 표시한다.
+- `--arena-games`, `--threads`: 회차당 비교 대국 수, 학습 스레드 수.
+- `report_training.py`: 지금 `best.pth.tar`로 168개 배치의 방향별 가치, 갈색이 각 배치를 고를 확률, 학습 자가대국의 배치별 승률(최근 2,000판)을 `REPORT.md`·`report.json`으로 쓴다. 학습 폴더는 읽기만 한다.
+- 체크포인트와 `trainExamples.examples`는 다 쓴 뒤 교체한다. 서비스가 중간에 멈춰도 이전 파일이 남는다.
+
 ## 검증
 
 ```powershell

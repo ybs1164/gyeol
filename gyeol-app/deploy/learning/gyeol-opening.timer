@@ -1,0 +1,9 @@
+[Unit]
+Description=GYEOL opening search: restart a training batch 5 minutes after the previous one ends
+
+[Timer]
+OnActiveSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

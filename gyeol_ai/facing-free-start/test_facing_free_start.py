@@ -24,6 +24,17 @@ evaluation = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evaluation)
 
 
+def load_module(name, filename):
+    module_spec = importlib.util.spec_from_file_location(name, HERE / filename)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+
+training_report = load_module('facing_free_training_report', 'report_training.py')
+training_main = load_module('facing_free_training_main', 'main.py')
+
+
 class FacingFreeStartTests(unittest.TestCase):
     def test_all_setup_pairs_resume_facing_rules(self):
         game = FacingFreeStartGame()
@@ -147,6 +158,70 @@ class FacingFreeStartTests(unittest.TestCase):
             resumed = FreeStartCoach(game, restored, config)
             resumed.loadTrainExamples()
             self.assertEqual(len(resumed.trainExamplesHistory), len(coach.trainExamplesHistory))
+
+    def test_random_setup_exploration_and_training_report(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(net_args, {
+            'num_channels': 4, 'num_res_blocks': 1, 'epochs': 1, 'batch_size': 32,
+            'cuda': False, 'train_threads': 1, 'diagnostic_samples': 32,
+        }):
+            game = FacingFreeStartGame()
+            net = FacingFreeStartNet(game)
+            config = dotdict(seed=7, checkpoint=folder, numIters=1, numEps=4, setupExplore=1,
+                tempThreshold=10, numMCTSSims=2, cpuct=1.5, dirichletAlpha=.3, dirichletEps=.25,
+                fixedValGames=0, valFraction=.25, validationSuiteGames=0, validationAddGames=0,
+                maxlenOfQueue=200000, numItersForTrainExamplesHistory=10, arenaCompare=4,
+                arenaOpeningMoves=8, updateThreshold=.55, load_folder_file=(folder, 'best.pth.tar'))
+            np.random.seed(7); torch.manual_seed(7)
+            coach = FreeStartCoach(game, net, config)
+            net.save_checkpoint(folder, 'best.pth.tar')
+            coach.learn()
+            records = [json.loads(s) for s in (Path(folder) / 'opening_games.jsonl').read_text(encoding='utf-8').splitlines()]
+            self.assertEqual(len(records), 4)
+            self.assertTrue(all(r['setup_random'] for r in records))
+            # A random layout must not become a value/policy target for the setup positions.
+            examples = [e for batch in coach.trainExamplesHistory for e in batch]
+            self.assertTrue(examples)
+            self.assertTrue(all(np.count_nonzero(e[0]) >= 2 for e in examples))
+            self.assertFalse(list(Path(folder).glob('*.pending')))
+            with open(Path(folder) / 'opening_games.jsonl', 'a', encoding='utf-8') as f:
+                f.write('{"truncated')  # a stopped run may leave a partial last line
+            out = Path(folder) / 'report'
+            with patch.object(sys, 'argv', ['report_training.py', '--checkpoint', folder, '--out', str(out)]):
+                training_report.main()
+            report = json.loads((out / 'report.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['selfplay_games'], 4)
+            self.assertEqual(report['random_setup_games'], 4)
+            self.assertEqual(report['iterations'], 1)
+            self.assertGreater(len(report['layouts']), 100)
+            self.assertAlmostEqual(sum(e['brown_choice_share'] for e in report['layouts']), 1, places=5)
+            self.assertEqual(sum(e['selfplay_all']['games'] for e in report['layouts']), 4)
+            self.assertEqual(sum(e['original'] for e in report['layouts']), 1)
+            self.assertIn('지금 배치', (out / 'REPORT.md').read_text(encoding='utf-8'))
+
+    def test_main_server_options(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(net_args, {
+            'num_channels': 4, 'num_res_blocks': 1, 'cuda': False,
+        }):
+            source = Path(folder) / 'source.pth.tar'
+            FacingNet(FacingGame()).save_checkpoint(folder, source.name)
+            run = Path(folder) / 'run'
+            captured = {}
+
+            def fake_learn(coach):
+                captured.update(explore=coach.args.setupExplore, arena=coach.args.arenaCompare,
+                                threads=net_args['train_threads'])
+            with patch.object(FreeStartCoach, 'learn', fake_learn), patch.object(sys, 'argv', [
+                    'main.py', '--checkpoint', str(run), '--init-from', str(source), '--hours', '0',
+                    '--iterations', '1', '--games', '4', '--sims', '2', '--setup-explore', '0.25',
+                    '--arena-games', '8', '--threads', '1']):
+                training_main.main()
+            self.assertEqual(captured, dict(explore=0.25, arena=8, threads=1))
+            init = json.loads((run / 'initialization.json').read_text(encoding='utf-8'))
+            self.assertFalse(init['setup_trained'])
+            for bad in (['--setup-explore', '1.5'], ['--arena-games', '5']):
+                with patch.object(sys, 'argv', ['main.py', '--checkpoint', str(run)] + bad), \
+                        self.assertRaises(SystemExit):
+                    training_main.main()
 
     def test_evaluation_freezes_model_and_completes_games(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(net_args, {

@@ -227,8 +227,10 @@ class Coach():
         folder = self.args.checkpoint
         os.makedirs(folder, exist_ok=True)
         filename = os.path.join(folder, "trainExamples.examples")  # 반복마다 덮어씀 (전체 이력이 들어 있음)
-        with open(filename, "wb+") as f:
+        pending = filename + '.pending'  # 쓰는 도중 중단돼도 이전 파일이 남도록 다 쓴 뒤 교체
+        with open(pending, "wb") as f:
             Pickler(f).dump(self.trainExamplesHistory)
+        os.replace(pending, filename)
 
     def loadTrainExamples(self):
         examplesFile = os.path.join(self.args.load_folder_file[0], "trainExamples.examples")

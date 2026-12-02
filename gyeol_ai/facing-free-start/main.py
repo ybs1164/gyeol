@@ -10,6 +10,7 @@ import random
 from facing_free_game import FacingFreeStartGame, ROOT
 from facing_free_net import FacingFreeStartNet
 from free_coach import FreeStartCoach
+from gyeol.pytorch.NNet import args as net_args
 import numpy as np
 import torch
 from utils import dotdict
@@ -38,10 +39,22 @@ def main():
     parser.add_argument('--init-from', type=Path, help='Regular facing weights for a new checkpoint folder')
     parser.add_argument('--from-scratch', action='store_true')
     parser.add_argument('--init-only', action='store_true', help='Initialize or validate checkpoint without training')
+    parser.add_argument('--setup-explore', type=float, default=0,
+                        help='Share of self-play games whose second placement is uniformly random (0-1)')
+    parser.add_argument('--arena-games', type=int, default=None, help='Arena games per iteration (default 40)')
+    parser.add_argument('--threads', type=int, default=None, help='Torch threads for training (default: all CPUs)')
     opts = parser.parse_args()
     if (not np.isfinite(opts.hours) or opts.hours < 0 or opts.iterations < 1
             or opts.games < 4 or opts.sims < 2):
         parser.error('finite hours >= 0, iterations >= 1, games >= 4, sims >= 2 required')
+    if not 0 <= opts.setup_explore <= 1:
+        parser.error('--setup-explore must be between 0 and 1')
+    if opts.arena_games is not None and (opts.arena_games < 4 or opts.arena_games % 2):
+        parser.error('--arena-games must be even and at least 4')
+    if opts.threads is not None:
+        if opts.threads < 1:
+            parser.error('--threads must be at least 1')
+        net_args['train_threads'] = opts.threads
     if opts.from_scratch and opts.init_from:
         parser.error('--from-scratch and --init-from are mutually exclusive')
     folder = opts.checkpoint.resolve()
@@ -72,7 +85,10 @@ def main():
         return
     config = settings(folder)
     config.update(timeLimitHours=opts.hours, numIters=opts.iterations,
-                  numEps=opts.games, numMCTSSims=opts.sims, seed=opts.seed)
+                  numEps=opts.games, numMCTSSims=opts.sims, seed=opts.seed,
+                  setupExplore=opts.setup_explore)
+    if opts.arena_games is not None:
+        config.arenaCompare = opts.arena_games
     config.fixedValGames = min(config.fixedValGames, max(0, opts.games - 4))
     coach = FreeStartCoach(game, net, config)
     coach.loadTrainExamples()
