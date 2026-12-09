@@ -1,0 +1,141 @@
+"""Open-board facing variant: no 5x5 limit, one Brown tile to start.  python facing-open/test_facing_open.py"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from open_game import OpenBoardGame, N, LIMIT, ACTION_SIZE, start_board, extent  # first: sets the board size
+from open_net import OpenBoardNet, SOURCE_N, embed_cells
+from open_coach import OpenBoardCoach
+from facing import rules as F
+from gyeol import GyeolLogic as L
+from MCTS import MCTS
+import numpy as np
+import torch
+from utils import dotdict
+
+HERE = Path(__file__).resolve().parent
+ENV = {**os.environ, 'TQDM_DISABLE': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
+
+
+def play_line(game, length):
+    """Grow a straight east-west line by always rotating the east end tile east and placing beyond it."""
+    board, player = game.getInitBoard(), 1
+    while L.tile_count(board) < length:
+        r, c = max(zip(*np.nonzero(board)), key=lambda rc: rc[1])
+        assert board[r, c] * player < 0
+        action = F.encode_action(int(r) * N + int(c), 1, 1)
+        board, player = game.getNextState(board, player, action)
+    return board, player
+
+
+class OpenBoardTests(unittest.TestCase):
+    def test_start_and_first_moves(self):
+        game = OpenBoardGame()
+        self.assertEqual((N, LIMIT, ACTION_SIZE), (21, 19, 21 * 21 * 16 + 1))
+        board = game.getInitBoard()
+        self.assertEqual(L.tile_count(board), 1)
+        self.assertEqual(board[N // 2, N // 2], -4)
+        self.assertEqual(game.getGameEnded(board, 1), 0)
+        valid = game.getValidMoves(board, 1)
+        self.assertEqual(valid.sum(), 12)  # 3 new directions x 4 neighbours
+        self.assertFalse(game.getValidMoves(board, -1)[:F.PASS_ACTION].any())  # Brown has nothing to rotate
+        keys = {min(L.recenter(L.transform_board(game.getNextState(board, 1, int(a))[0], s)).tobytes()
+                    for s in L.SYMMETRIES) for a in np.flatnonzero(valid)}
+        self.assertEqual(len(keys), 3)
+
+    def test_no_five_by_five_limit(self):
+        game = OpenBoardGame()
+        board, player = play_line(game, 12)
+        self.assertEqual(extent(board), 12)
+        r0, r1, c0, c1 = L.bbox(board)
+        self.assertEqual((r0, r1 - r0), ((N - 1) // 2, 0))  # recentered, one row
+        # The line can keep growing past 5 cells.
+        widths = {extent(game.getNextState(board, player, int(a))[0])
+                  for a in np.flatnonzero(game.getValidMoves(board, player))}
+        self.assertEqual(widths, {12, 13})
+
+    def test_technical_bound(self):
+        game = OpenBoardGame()
+        board, player = play_line(game, LIMIT)
+        self.assertEqual(extent(board), LIMIT)
+        r0, r1, c0, c1 = L.bbox(board)
+        self.assertEqual((c0, N - 1 - c1), (1, 1))
+        for action in np.flatnonzero(game.getValidMoves(board, player)):
+            if action != F.PASS_ACTION:
+                self.assertLessEqual(extent(game.getNextState(board, player, int(action))[0]), LIMIT)
+
+    def test_symmetries_keep_legality(self):
+        game = OpenBoardGame()
+        rng = np.random.default_rng(3)
+        board, player = game.getInitBoard(), 1
+        for _ in range(9):
+            board, player = game.getNextState(board, player, int(rng.choice(np.flatnonzero(game.getValidMoves(board, player)))))
+        canonical = game.getCanonicalForm(board, player)
+        valid = game.getValidMoves(canonical, 1).astype(float)
+        for b, p in game.getSymmetries(canonical, valid / valid.sum()):
+            np.testing.assert_array_equal(p > 0, game.getValidMoves(b, 1) > 0)
+
+    def test_value_weights_embedded_in_the_middle(self):
+        weight = torch.arange(2 * 3 * SOURCE_N * SOURCE_N, dtype=torch.float32).reshape(2, -1)
+        out = embed_cells(weight, 3).reshape(2, 3, N, N)
+        o = (N - SOURCE_N) // 2
+        torch.testing.assert_close(out[:, :, o:o + SOURCE_N, o:o + SOURCE_N], weight.reshape(2, 3, SOURCE_N, SOURCE_N))
+        self.assertEqual(float(out.abs().sum()), float(weight.abs().sum()))
+
+    def test_initialize_train_and_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = tmp / 'facing.pth.tar'
+            subprocess.run([sys.executable, '-c', (
+                'import sys; sys.path.insert(0, sys.argv[1]);'
+                'from facing.rules import FacingGame; from facing.network import FacingNet;'
+                'FacingNet(FacingGame()).save_checkpoint(sys.argv[2], "facing.pth.tar")'),
+                str(HERE.parent), str(tmp)], check=True,
+                env={k: v for k, v in ENV.items() if k not in ('GYEOL_BOARD_N', 'GYEOL_LIMIT')})  # a regular 7x7 net
+            run = tmp / 'run'
+            command = [sys.executable, str(HERE / 'main.py'), '--checkpoint', str(run)]
+            subprocess.run(command + ['--init-from', str(source), '--init-only'], check=True,
+                           env=ENV)
+            info = json.loads((run / 'initialization.json').read_text(encoding='utf-8'))
+            self.assertEqual((info['board'], info['limit'], info['action_size']), (N, LIMIT, ACTION_SIZE))
+            subprocess.run(command + ['--hours', '0', '--iterations', '1', '--games', '6', '--sims', '4',
+                                      '--arena-games', '4', '--history', '2', '--threads', '1'],
+                           check=True, env=ENV, capture_output=True)
+            games = [json.loads(line) for line in (run / 'games.jsonl').read_text(encoding='utf-8').splitlines()]
+            self.assertGreaterEqual(len(games), 6)
+            for g in games:
+                board, player = OpenBoardGame().getInitBoard(), 1
+                for action in g['actions']:
+                    board, player = OpenBoardGame().getNextState(board, player, action)
+                self.assertEqual(OpenBoardGame().getGameEnded(board, 1), g['result'])
+                self.assertEqual((int(np.sign(board).sum()), extent(board)), (g['margin'], g['extent']))
+            out = tmp / 'report'
+            subprocess.run([sys.executable, str(HERE / 'report_training.py'), '--checkpoint', str(run), '--out', str(out)],
+                           check=True, env=ENV, capture_output=True)
+            report = json.loads((out / 'report.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['iterations'], 1)
+            self.assertEqual(len(report['first_moves']), 3)
+            self.assertAlmostEqual(sum(m['policy'] for m in report['first_moves']), 1, places=4)
+            self.assertIn('5×5 제한 없음', (out / 'REPORT.md').read_text(encoding='utf-8'))
+
+    def test_coach_episode_targets(self):
+        game = OpenBoardGame()
+        net = OpenBoardNet(game)
+        with tempfile.TemporaryDirectory() as tmp:
+            coach = OpenBoardCoach(game, net, dotdict(numMCTSSims=3, cpuct=1.5, dirichletAlpha=0.3, dirichletEps=0.25,
+                                                      tempThreshold=8, seed=1, checkpoint=tmp))
+            coach.mcts = MCTS(game, net, coach.args)
+            examples = coach.executeEpisode()
+            record = json.loads((Path(tmp) / 'games.jsonl').read_text(encoding='utf-8'))
+        self.assertEqual(len(examples), record['moves'] * 8)
+        # The first position is Green's (to move), so its target is Green's result.
+        self.assertEqual(examples[0][2], record['result'])
+
+
+if __name__ == '__main__':
+    unittest.main()

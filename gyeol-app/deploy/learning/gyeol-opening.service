@@ -1,5 +1,5 @@
 [Unit]
-Description=GYEOL opening search: one-tile start self-play training (never deploys a model)
+Description=GYEOL open-board experiment: one-tile start, no 5x5 limit, self-play training (never deploys a model)
 After=gyeol.service
 
 [Service]
@@ -13,7 +13,8 @@ ExecStart=/opt/gyeol-training/repo/gyeol-app/deploy/learning/opening.sh
 Nice=19
 CPUWeight=1
 IOSchedulingClass=idle
-MemoryMax=2G
+# 21x21 판 학습 배치(256)가 7x7보다 메모리를 약 9배 쓴다. 밤 회차(2.5G)와 동시에 돌지 않는다
+MemoryMax=3G
 TimeoutStartSec=8h
 ProtectSystem=strict
 ProtectHome=yes

@@ -1,5 +1,5 @@
 [Unit]
-Description=GYEOL opening search: restart a training batch 5 minutes after the previous one ends
+Description=GYEOL open-board experiment: restart a training batch 5 minutes after the previous one ends
 
 [Timer]
 OnActiveSec=2min

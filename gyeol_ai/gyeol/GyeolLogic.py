@@ -11,10 +11,16 @@
 
 한 수(action) = (돌릴 상대 타일 칸, 새 방향, 놓을 칸의 방향(돌린 타일 기준 인접 칸), 놓을 타일 방향)
 """
+import os
+
 import numpy as np
 
-N = 7            # 내부 보드 크기
-LIMIT = 5        # 가로/세로 최대 범위 (5x5)
+# 정식 규칙은 7x7 · 5x5. 실험 변형(facing-open)만 프로세스 환경 변수로 판 크기와 범위 제한을 바꾼다.
+# 범위는 N-2 를 넘을 수 없다(recenter 뒤 바깥쪽 한 칸 여유가 있어야 모든 칸 옆에 놓을 수 있다).
+N = int(os.environ.get('GYEOL_BOARD_N', 7))            # 내부 보드 크기
+LIMIT = int(os.environ.get('GYEOL_LIMIT', 5))          # 가로/세로 최대 범위 (5x5)
+if not 3 <= LIMIT <= N - 2:
+    raise ValueError(f'GYEOL_LIMIT must be between 3 and GYEOL_BOARD_N-2 (N={N}, LIMIT={LIMIT})')
 TOTAL_TILES = 25
 
 # 북, 동, 남, 서
