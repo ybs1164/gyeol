@@ -11,6 +11,7 @@ import unittest
 from open_game import OpenBoardGame, N, LIMIT, ACTION_SIZE, start_board, extent  # first: sets the board size
 from open_net import OpenBoardNet, SOURCE_N, embed_cells
 from open_coach import OpenBoardCoach
+from report_training import distinct_games
 from facing import rules as F
 from gyeol import GyeolLogic as L
 from MCTS import MCTS
@@ -122,6 +123,21 @@ class OpenBoardTests(unittest.TestCase):
             self.assertEqual(len(report['first_moves']), 3)
             self.assertAlmostEqual(sum(m['policy'] for m in report['first_moves']), 1, places=4)
             self.assertIn('5×5 제한 없음', (out / 'REPORT.md').read_text(encoding='utf-8'))
+
+    def test_default_seed_differs_between_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seeds = []
+            for name, extra in (('a', []), ('b', []), ('c', ['--seed', '7'])):
+                run = Path(tmp) / name
+                subprocess.run([sys.executable, str(HERE / 'main.py'), '--checkpoint', str(run), '--from-scratch',
+                                '--init-only', *extra], check=True, env=ENV, capture_output=True)
+                seeds.append(json.loads((run / 'initialization.json').read_text(encoding='utf-8'))['seed'])
+        self.assertNotEqual(seeds[0], seeds[1])
+        self.assertEqual(seeds[2], 7)
+
+    def test_report_drops_replayed_games(self):
+        records = [dict(id=i, actions=a) for i, a in enumerate(([1, 2], [3], [1, 2], [4], [3]))]
+        self.assertEqual([r['id'] for r in distinct_games(records)], [0, 1, 3])
 
     def test_coach_episode_targets(self):
         game = OpenBoardGame()

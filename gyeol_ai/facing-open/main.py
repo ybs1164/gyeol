@@ -6,6 +6,7 @@ import json
 import logging
 from pathlib import Path
 import random
+import secrets
 
 from open_game import OpenBoardGame, ROOT, N, LIMIT  # first: sets the board size
 from open_coach import OpenBoardCoach
@@ -34,7 +35,8 @@ def main():
     parser.add_argument('--iterations', type=int, default=1000)
     parser.add_argument('--games', type=int, default=100)
     parser.add_argument('--sims', type=int, default=100)
-    parser.add_argument('--seed', type=int, default=20261209)
+    parser.add_argument('--seed', type=int, default=None,
+                        help='Default: a new random seed per run (a fixed one replays the same games on every restart)')
     parser.add_argument('--checkpoint', type=Path, default=HERE / 'temp')
     parser.add_argument('--init-from', type=Path, help='Regular 7x7 facing weights for a new checkpoint folder')
     parser.add_argument('--from-scratch', action='store_true')
@@ -63,6 +65,8 @@ def main():
     source = opts.init_from or ROOT / 'facing/temp/best.pth.tar'
     if not best.exists() and not opts.from_scratch and not source.is_file():
         parser.error(f'Facing checkpoint missing: {source}; use --init-from or --from-scratch')
+    if opts.seed is None:
+        opts.seed = secrets.randbits(31)
     random.seed(opts.seed)
     np.random.seed(opts.seed)
     torch.manual_seed(opts.seed)
@@ -92,7 +96,7 @@ def main():
     config.fixedValGames = min(config.fixedValGames, max(0, opts.games - 4))
     coach = OpenBoardCoach(game, net, config)
     coach.loadTrainExamples()
-    logging.info('Open-board facing training: %s (%s, actions=%d)', folder, RULE, game.getActionSize())
+    logging.info('Open-board facing training: %s (%s, actions=%d, seed=%d)', folder, RULE, game.getActionSize(), opts.seed)
     coach.learn()
 
 

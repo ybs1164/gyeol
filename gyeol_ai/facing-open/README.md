@@ -16,8 +16,9 @@ python facing-open/report_training.py --checkpoint facing-open/temp --out facing
 ```
 
 - `games.jsonl`: 자가대국마다 결과(초록 관점), 타일 차, 수·패스 수, 최대 범위(`extent`), 상한 도달 여부(`at_limit`), 수순.
+- `--seed`: 생략하면 실행마다 새 seed를 뽑아 기록한다. 고정하면 재시작할 때 같은 모델이 같은 대국을 반복한다(2026-12-12~23 서버에서 실제로 일어나 학습이 멈췄다).
 - `--history`: 학습에 쓰는 최근 자가대국 회차 수(기본 10). 21×21은 학습이 7×7보다 약 9배 느려 서버에서는 3을 쓴다.
-- `report_training.py`: 최근 자가대국 초록 승률·95% 구간·타일 차·범위 분포, 500판 단위 추이, 시작 판과 첫 수 3종(대칭 제외)의 신경망 가치·정책. 학습 폴더는 읽기만 한다.
+- `report_training.py`: 수순이 같은 중복 기록을 뺀 최근 자가대국 초록 승률·95% 구간·타일 차·범위 분포, 500판 단위 추이, 시작 판과 첫 수 3종(대칭 제외)의 신경망 가치·정책. 학습 폴더는 읽기만 한다.
 
 서버 운영은 [`gyeol-app/deploy/learning/README.md`](../../gyeol-app/deploy/learning/README.md#55-제한-없는-1장-시작-학습-gyeol-opening).
 

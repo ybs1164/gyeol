@@ -30,6 +30,14 @@ def read_jsonl(path):
     return rows
 
 
+def distinct_games(records):
+    """Keep the first record of each move sequence: runs restarted with the same seed replay whole games."""
+    first = {}
+    for r in records:
+        first.setdefault(tuple(r['actions']), r)
+    return list(first.values())
+
+
 def wilson(wins, n):
     if not n:
         return None
@@ -78,7 +86,8 @@ def build(folder, recent, block):
     net.nnet.load_compatible(torch.load(io.BytesIO(data), map_location=net.device, weights_only=True)['state_dict'])
     net.nnet.eval()
     start_value, replies = first_moves(game, net)
-    games = [g for g in read_jsonl(folder / 'games.jsonl') if g.get('random_opponent') is None]
+    recorded = [g for g in read_jsonl(folder / 'games.jsonl') if g.get('random_opponent') is None]
+    games = distinct_games(recorded)
     windows = [dict(first=i + 1, last=min(i + block, len(games)), **game_stats(games[i:i + block]))
                for i in range(0, len(games), block)]
     metrics = read_jsonl(folder / 'training_metrics.jsonl')
@@ -93,7 +102,7 @@ def build(folder, recent, block):
                               previous_wins=m.get('previous_wins'), accepted=m.get('accepted'),
                               new_first_wins=m.get('new_first_wins'), new_second_wins=m.get('new_second_wins'),
                               mean_moves=m.get('mean_moves')) for m in metrics[-8:]],
-        selfplay_games=len(games), recent_window=len(tail), recent=game_stats(tail),
+        selfplay_games=len(games), duplicate_games=len(recorded) - len(games), recent_window=len(tail), recent=game_stats(tail),
         recent_extent=dict(sorted(Counter(g['extent'] for g in tail).items())),
         blocks=windows, start_value=start_value, first_moves=replies)
 
@@ -110,7 +119,8 @@ def render(report):
     r = report['recent']
     lines = ['# 5×5 제한 없음 · 갈색 1장 시작 학습 현황', '',
              f"{report['generated_utc']} · 모델 `{report['model_sha256'][:16]}` · 학습 회차 {report['iterations']}"
-             f"(채택 {report['accepted']}) · 자가대국 {report['selfplay_games']}판", '',
+             f"(채택 {report['accepted']}) · 자가대국 {report['selfplay_games']}판"
+             f"(중복 기록 {report['duplicate_games']}판 제외)", '',
              f"판 가운데 갈색 1장에서 초록이 먼저 둔다. 범위 제한이 없고(기술적 상한 {report['limit']}칸, "
              f"{report['board']}×{report['board']} 판), 25장·마주보기·포획·종료는 정식 규칙과 같다. "
              '자가대국은 학습 중 모델이 바뀌며 둔 기록이라 참고치다.', '',
@@ -162,6 +172,7 @@ def main():
         pending.replace(opts.out / name)
     r = report['recent']
     print('report', opts.out / 'REPORT.md', 'iterations', report['iterations'], 'games', report['selfplay_games'],
+          'duplicates', report['duplicate_games'],
           'green', r['green_win_rate'], 'extent', r['mean_extent'], 'at_limit', r['at_limit'],
           'start value', round(report['start_value'], 3), flush=True)
 
