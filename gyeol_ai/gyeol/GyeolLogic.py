@@ -21,7 +21,9 @@ N = int(os.environ.get('GYEOL_BOARD_N', 7))            # 내부 보드 크기
 LIMIT = int(os.environ.get('GYEOL_LIMIT', 5))          # 가로/세로 최대 범위 (5x5)
 if not 3 <= LIMIT <= N - 2:
     raise ValueError(f'GYEOL_LIMIT must be between 3 and GYEOL_BOARD_N-2 (N={N}, LIMIT={LIMIT})')
-TOTAL_TILES = 25
+TOTAL_TILES = int(os.environ.get('GYEOL_TOTAL_TILES', 25))  # 한 판의 총 타일 수(실험 변형만 바꾼다)
+if TOTAL_TILES < 3:
+    raise ValueError(f'GYEOL_TOTAL_TILES must be at least 3 (got {TOTAL_TILES})')
 
 # 북, 동, 남, 서
 DIRS = [(-1, 0), (0, 1), (1, 0), (0, -1)]
@@ -257,7 +259,7 @@ def board_to_str(board, green_first=True):
         lines.append(f" {r}  " + " ".join(row))
     g = int((board > 0).sum())
     br = int((board < 0).sum())
-    lines.append(f"  초록(G) {g}  :  갈색(b) {br}   [{tile_count(board)}/25]")
+    lines.append(f"  초록(G) {g}  :  갈색(b) {br}   [{tile_count(board)}/{TOTAL_TILES}]")
     return "\n".join(lines)
 
 

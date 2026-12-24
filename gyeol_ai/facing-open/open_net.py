@@ -27,6 +27,14 @@ def embed_cells(weight, channels):
 
 
 class OpenBoardNet(FacingNet):
+    def initialize_from_open(self, path):
+        """Copy every weight of another open-board checkpoint (same board size, any start or tile total)."""
+        snapshot = path.read_bytes()
+        self.nnet.load_state_dict(torch.load(io.BytesIO(snapshot), map_location=self.device, weights_only=True)['state_dict'])
+        self.nnet.eval()
+        return dict(source=str(path.resolve()), sha256=hashlib.sha256(snapshot).hexdigest(),
+                    method='all weights of an open-board checkpoint')
+
     def initialize_from_facing(self, path):
         snapshot = path.read_bytes()
         source = torch.load(io.BytesIO(snapshot), map_location=self.device, weights_only=True)['state_dict']

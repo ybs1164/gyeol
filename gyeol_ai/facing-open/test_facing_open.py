@@ -1,4 +1,4 @@
-"""Open-board facing variant: no 5x5 limit, one Brown tile to start.  python facing-open/test_facing_open.py"""
+"""Open-board facing variant: no 5x5 limit, one Brown tile to start (and the 29-tile pinwheel start).  python facing-open/test_facing_open.py"""
 import importlib.util
 import json
 import os
@@ -20,6 +20,7 @@ import torch
 from utils import dotdict
 
 HERE = Path(__file__).resolve().parent
+PINWHEEL = {'GYEOL_START': 'pinwheel', 'GYEOL_TOTAL_TILES': '29'}
 ENV = {**os.environ, 'TQDM_DISABLE': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
 
 
@@ -123,6 +124,59 @@ class OpenBoardTests(unittest.TestCase):
             self.assertEqual(len(report['first_moves']), 3)
             self.assertAlmostEqual(sum(m['policy'] for m in report['first_moves']), 1, places=4)
             self.assertIn('5×5 제한 없음', (out / 'REPORT.md').read_text(encoding='utf-8'))
+
+    def test_pinwheel_with_29_tiles(self):
+        env = {**ENV, **PINWHEEL}
+        rules = subprocess.run([sys.executable, '-c', '''
+import sys; sys.path.insert(0, sys.argv[1])
+from open_game import OpenBoardGame, RULE, L, N
+import numpy as np
+game = OpenBoardGame()
+start = game.getInitBoard()
+r, _, c, _ = L.bbox(start)
+assert RULE == 'facing-open-21x21-limit19-pinwheel-total29', RULE
+assert start[r:r + 2, c:c + 2].tolist() == [[-1, -2], [-4, -3]] and L.tile_count(start) == 4
+# Four-fold symmetric: 4 tiles x 2 open sides x 3 directions = 24 first moves, 6 up to rotation.
+quarter_turns = L.SYMMETRIES[:4]
+assert all((L.recenter(L.transform_board(start, s)) == start).all() for s in quarter_turns)
+valid = np.flatnonzero(game.getValidMoves(start, 1))
+keys = {min(L.recenter(L.transform_board(game.getNextState(start, 1, int(a))[0], s)).tobytes() for s in quarter_turns) for a in valid}
+assert (len(valid), len(keys)) == (24, 6), (len(valid), len(keys))
+rng = np.random.default_rng(5)
+for _ in range(5):
+    board, player = start, 1
+    while not game.getGameEnded(board, 1):
+        assert L.tile_count(board) < 29
+        board, player = game.getNextState(board, player, int(rng.choice(np.flatnonzero(game.getValidMoves(board, player)))))
+    assert L.tile_count(board) == 29
+''', str(HERE)], env=env, capture_output=True, text=True)
+        self.assertEqual(rules.returncode, 0, rules.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            main = [sys.executable, str(HERE / 'main.py'), '--checkpoint']
+            subprocess.run(main + [str(tmp / 'old'), '--from-scratch', '--init-only'], check=True, env=ENV, capture_output=True)
+            run = tmp / 'run'
+            subprocess.run(main + [str(run), '--init-from-open', str(tmp / 'old/best.pth.tar'), '--init-only'],
+                           check=True, env=env, capture_output=True)
+            old, new = (torch.load(p / 'best.pth.tar', weights_only=True)['state_dict'] for p in (tmp / 'old', run))
+            for key in old:
+                torch.testing.assert_close(new[key], old[key], rtol=0, atol=0)
+            info = json.loads((run / 'initialization.json').read_text(encoding='utf-8'))
+            self.assertEqual((info['start'], info['total_tiles']), ('pinwheel', 29))
+            # A folder never continues, or is reported, under another start or total.
+            report = [sys.executable, str(HERE / 'report_training.py'), '--checkpoint', str(run), '--out', str(tmp / 'report')]
+            for command in (main + [str(run), '--init-only'], report):
+                self.assertNotEqual(subprocess.run(command, env=ENV, capture_output=True).returncode, 0)
+            subprocess.run(main + [str(run), '--hours', '0', '--iterations', '1', '--games', '4', '--sims', '2',
+                                   '--arena-games', '4', '--history', '2', '--threads', '1'],
+                           check=True, env=env, capture_output=True)
+            games = [json.loads(line) for line in (run / 'games.jsonl').read_text(encoding='utf-8').splitlines()]
+            self.assertGreaterEqual(len(games), 4)
+            self.assertTrue(all(g['moves'] - g['passes'] == 25 for g in games))  # 4 tiles + 25 placed = 29
+            subprocess.run(report, check=True, env=env, capture_output=True)
+            summary = json.loads((tmp / 'report/report.json').read_text(encoding='utf-8'))
+            self.assertEqual((summary['start'], summary['total_tiles'], len(summary['first_moves'])), ('pinwheel', 29, 6))
+            self.assertIn('총 29장', (tmp / 'report/REPORT.md').read_text(encoding='utf-8'))
 
     def test_default_seed_differs_between_runs(self):
         with tempfile.TemporaryDirectory() as tmp:

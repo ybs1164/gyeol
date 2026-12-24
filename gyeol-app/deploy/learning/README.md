@@ -39,19 +39,20 @@ sudo systemctl edit gyeol-learning.service          # Environment=LABEL_MINUTES=
 
 학습 조건: 지난 학습 뒤 새 라벨 20,000개 이상, 또는 14일이 지나고 2,000개 이상(`TRAIN_MIN_NEW`, `TRAIN_MAX_DAYS`, `TRAIN_MIN_ANY`, 강제 `FORCE_TRAIN=1`).
 
-## 5×5 제한 없는 1장 시작 학습 (gyeol-opening)
+## 5×5 제한 없는 바람개비 시작·총 29장 학습 (gyeol-opening)
 
-범위 제한(5×5)을 없애면 선후공 유불리가 어떻게 되는지 보는 별도 자가대국 학습이다. 배포 모델과 위 매일 밤 회차는 건드리지 않고, 모델을 배포하지 않는다.
+범위 제한(5×5) 없이 선후공 유불리가 작은 규칙을 찾는 별도 자가대국 학습이다. 배포 모델과 위 매일 밤 회차는 건드리지 않고, 모델을 배포하지 않는다.
 
-- 규칙: 판 가운데 갈색 1장에서 초록이 먼저 둔다. 범위 제한이 없고, 25장·마주보기·포획·종료는 정식 규칙과 같다(`gyeol_ai/facing-open`). 판은 21×21이라 묶음이 한 방향으로 19칸까지 커질 수 있다(기술적 상한, 보고서가 도달 판수를 센다).
-- 출발점: 처음 실행할 때 `$DATA/model/best.pth.tar`(그때의 배포 모델)의 7×7 가중치를 21×21로 옮긴다(가치·마진 헤드의 칸별 가중치는 가운데 7×7에 두고 바깥은 0). 이후에는 `$DATA/open-board/run`에서 이어 학습한다.
+- 규칙: 갈색 4장 바람개비(↑→ / ←↓)에서 초록이 먼저 두고, 총 29장이 놓이면 끝난다. 범위 제한이 없고, 마주보기·포획은 정식 규칙과 같다(`gyeol_ai/facing-open`). 판은 21×21이라 묶음이 한 방향으로 19칸까지 커질 수 있다(기술적 상한, 보고서가 도달 판수를 센다).
+- 출발점: 처음 실행할 때 갈색 1장·총 25장 학습의 모델(`$DATA/open-board/run/best.pth.tar`) 가중치를 가져온다. 자가대국 기록은 가져오지 않는다. 이후에는 `$DATA/open-board-pinwheel-29/run`에서 이어 학습한다. 시작 배치·총 장수가 다른 폴더로는 학습도 보고서도 돌지 않는다.
 - 실행: 한 묶음 3시간(`OPENING_HOURS`), 회차당 자가대국 100판 × 100회 탐색, 최근 3회차(`OPENING_HISTORY`)로 학습, 비교 대국 40판. 21×21은 7×7보다 학습이 약 9배 느려 회차가 약 3시간이라 묶음당 1회차다. 묶음이 끝나면 5분 뒤 다시 시작한다. 매일 밤 회차가 시작되면 이 서비스를 멈추고(진행 중인 회차 하나만 잃는다), 그동안은 시작하지 않는다. 우선순위는 밤 회차와 같다(`Nice=19`, `CPUWeight=1`), 메모리 상한 3GB.
-- 결과: 묶음마다 `$DATA/open-board/report/REPORT.md`·`report.json`. 최근 자가대국의 초록(선공) 승률·타일 차·판 범위, 500판 단위 추이, 시작 판과 첫 수의 신경망 가치를 보여 준다.
-- 2026-12-02~09의 2장 배치 탐색 학습(`facing-free-start`, 139회차·자가대국 14,600판)은 `$DATA/opening/run`·`$DATA/opening/report`에 그대로 있다. 그 규칙으로 되돌리려면 이 커밋 이전의 `opening.sh`를 쓴다.
+- 결과: 묶음마다 `$DATA/open-board-pinwheel-29/report/REPORT.md`·`report.json`. 최근 자가대국의 초록(선공) 승률·타일 차·판 범위, 500판 단위 추이, 시작 판과 첫 수의 신경망 가치를 보여 준다.
+- 2026-12-09~24의 갈색 1장·총 25장 학습은 `$DATA/open-board/run`·`$DATA/open-board/report`에 그대로 있다. 이어 하려면 이 커밋 이전의 `opening.sh`를 쓴다.
+- 2026-12-02~09의 2장 배치 탐색 학습(`facing-free-start`, 139회차·자가대국 14,600판)은 `$DATA/opening/run`·`$DATA/opening/report`에 그대로 있다. 그 규칙으로 되돌리려면 2026-12-09 이전의 `opening.sh`를 쓴다.
 
 ```bash
 journalctl -u gyeol-opening -f
-sudo -u gyeol-train cat /var/lib/gyeol-training/open-board/report/REPORT.md
+sudo -u gyeol-train cat /var/lib/gyeol-training/open-board-pinwheel-29/report/REPORT.md
 sudo systemctl edit gyeol-opening.service      # Environment=OPENING_GAMES=60 등으로 조정
 sudo systemctl disable --now gyeol-opening.timer && sudo systemctl stop gyeol-opening.service   # 끄기
 ```

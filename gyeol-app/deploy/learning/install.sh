@@ -2,11 +2,11 @@
 # 지속 학습 설치(Oracle 서버). 여러 번 실행해도 된다.
 #   sudo bash install.sh [--seed-dir DIR] [--no-timer] [--no-opening]
 # --seed-dir: best.pth.tar(배포 모델의 학습 체크포인트), trainExamples.examples(자가대국), labels-*.jsonl(초기 라벨)
-# --no-opening: 5×5 제한 없는 1장 시작 학습(gyeol-opening) 타이머를 켜지 않는다(이미 켜져 있으면 끈다)
+# --no-opening: 5×5 제한 없는 자가대국 학습(gyeol-opening) 타이머를 켜지 않는다(이미 켜져 있으면 끈다)
 #
 # 하는 일: 학습 계정 gyeol-train, 코드 /opt/gyeol-training(저장소·Node 의존성·Python venv),
 #          데이터 /var/lib/gyeol-training(0700), systemd gyeol-learning.service/.timer(매일 02:00 KST),
-#          gyeol-opening.service/.timer(5×5 제한 없는 1장 시작 자가대국 학습, 묶음이 끝나면 5분 뒤 다시)
+#          gyeol-opening.service/.timer(5×5 제한 없는 바람개비 시작·총 29장 자가대국 학습, 묶음이 끝나면 5분 뒤 다시)
 # 하지 않는 일: 게임 서비스(gyeol)·운영 DB·백업·SSH·방화벽·Caddy·OCI 리소스 변경, 모델 배포
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run with sudo" >&2; exit 1; }

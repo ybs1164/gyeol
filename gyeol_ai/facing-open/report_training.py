@@ -1,4 +1,5 @@
-"""Summarize an open-board facing training folder: first-player balance from one Brown tile, no 5x5 limit.
+"""Summarize an open-board facing training folder: first-player balance, no 5x5 limit.
+GYEOL_START and GYEOL_TOTAL_TILES must match the folder (see open_game).
 
 Reads `best.pth.tar`, `games.jsonl` and `training_metrics.jsonl` in --checkpoint and writes `report.json` and
 `REPORT.md` to --out. Read-only for the training folder; safe to run while training.
@@ -12,7 +13,7 @@ import json
 import math
 from pathlib import Path
 
-from open_game import OpenBoardGame, N, LIMIT  # first: sets the board size
+from open_game import OpenBoardGame, N, LIMIT, RULE, START, START_NAMES, TOTAL  # first: sets the board size
 from open_net import OpenBoardNet
 from gyeol import GyeolLogic as L
 import numpy as np
@@ -92,9 +93,13 @@ def build(folder, recent, block):
                for i in range(0, len(games), block)]
     metrics = read_jsonl(folder / 'training_metrics.jsonl')
     init = folder / 'initialization.json'
+    trained = json.loads(init.read_text(encoding='utf-8')).get('rule') if init.exists() else RULE
+    if trained != RULE:
+        raise SystemExit(f'{folder} was trained with {trained}, not {RULE}')
     tail = games[-recent:]
     return dict(
         generated_utc=datetime.now(timezone.utc).isoformat(timespec='seconds'), board=N, limit=LIMIT,
+        rule=RULE, start=START, total_tiles=TOTAL,
         model_sha256=hashlib.sha256(data).hexdigest(),
         initialization=json.loads(init.read_text(encoding='utf-8')) if init.exists() else None,
         iterations=len(metrics), accepted=sum(bool(m.get('accepted')) for m in metrics),
@@ -117,12 +122,12 @@ def ci(s):
 
 def render(report):
     r = report['recent']
-    lines = ['# 5×5 제한 없음 · 갈색 1장 시작 학습 현황', '',
+    lines = [f"# 5×5 제한 없음 · {START_NAMES[report['start']]} 시작 · 총 {report['total_tiles']}장 학습 현황", '',
              f"{report['generated_utc']} · 모델 `{report['model_sha256'][:16]}` · 학습 회차 {report['iterations']}"
              f"(채택 {report['accepted']}) · 자가대국 {report['selfplay_games']}판"
              f"(중복 기록 {report['duplicate_games']}판 제외)", '',
-             f"판 가운데 갈색 1장에서 초록이 먼저 둔다. 범위 제한이 없고(기술적 상한 {report['limit']}칸, "
-             f"{report['board']}×{report['board']} 판), 25장·마주보기·포획·종료는 정식 규칙과 같다. "
+             f"판 가운데 {START_NAMES[report['start']]}에서 초록이 먼저 둔다. 범위 제한이 없고(기술적 상한 {report['limit']}칸, "
+             f"{report['board']}×{report['board']} 판), 총 {report['total_tiles']}장을 놓으면 끝난다. 마주보기·포획은 정식 규칙과 같다. "
              '자가대국은 학습 중 모델이 바뀌며 둔 기록이라 참고치다.', '',
              f"## 최근 {report['recent_window']}판", '',
              '| 초록(선공) 승률 | 95% 구간 | 초록 평균 타일 차 | 평균 수 | 평균 패스 | 평균 최대 범위 | 상한 도달 |',
