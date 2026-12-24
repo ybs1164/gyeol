@@ -123,7 +123,10 @@ class OpenBoardTests(unittest.TestCase):
             self.assertEqual(report['iterations'], 1)
             self.assertEqual(len(report['first_moves']), 3)
             self.assertAlmostEqual(sum(m['policy'] for m in report['first_moves']), 1, places=4)
-            self.assertIn('5×5 제한 없음', (out / 'REPORT.md').read_text(encoding='utf-8'))
+            text = (out / 'REPORT.md').read_text(encoding='utf-8')
+            self.assertIn('백 1장 시작 · 총 25장', text)
+            self.assertIn('흑(선공) 승률', text)
+            self.assertNotIn('초록 승률', text)
 
     def test_pinwheel_with_29_tiles(self):
         env = {**ENV, **PINWHEEL}

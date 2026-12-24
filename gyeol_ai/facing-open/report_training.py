@@ -126,22 +126,22 @@ def render(report):
              f"{report['generated_utc']} · 모델 `{report['model_sha256'][:16]}` · 학습 회차 {report['iterations']}"
              f"(채택 {report['accepted']}) · 자가대국 {report['selfplay_games']}판"
              f"(중복 기록 {report['duplicate_games']}판 제외)", '',
-             f"판 가운데 {START_NAMES[report['start']]}에서 초록이 먼저 둔다. 범위 제한이 없고(기술적 상한 {report['limit']}칸, "
+             f"판 가운데 {START_NAMES[report['start']]}에서 흑(선공, 게임의 초록)이 먼저 두고 백(후공, 갈색)이 뒤따른다. 범위 제한이 없고(기술적 상한 {report['limit']}칸, "
              f"{report['board']}×{report['board']} 판), 총 {report['total_tiles']}장을 놓으면 끝난다. 마주보기·포획은 정식 규칙과 같다. "
              '자가대국은 학습 중 모델이 바뀌며 둔 기록이라 참고치다.', '',
              f"## 최근 {report['recent_window']}판", '',
-             '| 초록(선공) 승률 | 95% 구간 | 초록 평균 타일 차 | 평균 수 | 평균 패스 | 평균 최대 범위 | 상한 도달 |',
+             '| 흑(선공) 승률 | 95% 구간 | 흑 평균 타일 차 | 평균 수 | 평균 패스 | 평균 최대 범위 | 상한 도달 |',
              '|---:|---:|---:|---:|---:|---:|---:|']
     if r['games']:
         lines.append(f"| {pct(r['green_win_rate'])} | {ci(r)} | {r['mean_margin']:+.2f} | {r['mean_moves']:.1f} | "
                      f"{r['mean_passes']:.2f} | {r['mean_extent']:.1f} | {r['at_limit']}판 |")
     lines += ['', '최대 범위(가로·세로 중 긴 쪽) 분포: ' +
               (', '.join(f'{k}칸 {v}판' for k, v in report['recent_extent'].items()) or '—'), '',
-              '## 추이', '', '| 판 | 초록 승률 | 95% 구간 | 초록 평균 타일 차 | 평균 최대 범위 |', '|---|---:|---:|---:|---:|']
+              '## 추이', '', '| 판 | 흑 승률 | 95% 구간 | 흑 평균 타일 차 | 평균 최대 범위 |', '|---|---:|---:|---:|---:|']
     for b in report['blocks']:
         lines.append(f"| {b['first']}–{b['last']} | {pct(b['green_win_rate'])} | {ci(b)} | {b['mean_margin']:+.2f} | "
                      f"{b['mean_extent']:.1f} |")
-    lines += ['', '## 신경망 평가 (초록 관점, −1~+1)', '',
+    lines += ['', '## 신경망 평가 (흑 관점, −1~+1)', '',
               f"시작 판 가치 {report['start_value']:+.3f}. 첫 수(대칭 제외)별 둔 직후 가치와 지금 모델이 고를 확률:", '',
               '| 첫 수 | 둔 직후 가치 | 정책 |', '|---|---:|---:|']
     for i, m in enumerate(report['first_moves'], 1):
@@ -156,7 +156,7 @@ def render(report):
         r0, r1, c0, c1 = L.bbox(board)
         crop = board[max(r0 - 1, 0):r1 + 2, max(c0 - 1, 0):c1 + 2]
         lines += ['', f'### 첫 수 {i}', '', '```text',
-                  '\n'.join(' '.join('.' if v == 0 else ('G' if v > 0 else 'b') + L.ARROWS[L.direction(v)]
+                  '\n'.join(' '.join(' · ' if v == 0 else ('흑' if v > 0 else '백') + L.ARROWS[L.direction(v)]
                                      for v in row) for row in crop), '```']
     return '\n'.join(lines) + '\n'
 

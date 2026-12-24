@@ -42,7 +42,8 @@ STARTS = {
     'one-brown': [(0, 0, 3)],  # the direction does not matter: all four are rotations of each other
     'pinwheel': [(0, 0, 0), (0, 1, 1), (1, 1, 2), (1, 0, 3)],
 }
-START_NAMES = {'one-brown': '갈색 1장', 'pinwheel': '갈색 4장 바람개비(↑→ / ←↓)'}
+# Reports call the first player (Green, +1) 흑 and the second (Brown, -1) 백.
+START_NAMES = {'one-brown': '백 1장', 'pinwheel': '백 4장 바람개비(↑→ / ←↓)'}
 if START not in STARTS:
     raise ValueError(f'GYEOL_START must be one of {sorted(STARTS)} (got {START!r})')
 if TOTAL <= len(STARTS[START]):

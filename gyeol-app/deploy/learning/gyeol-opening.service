@@ -1,5 +1,5 @@
 [Unit]
-Description=GYEOL open-board experiment: pinwheel start, 29 tiles, no 5x5 limit, self-play training (never deploys a model)
+Description=GYEOL open-board experiment: one-tile start, 29 tiles, no 5x5 limit, self-play training (never deploys a model)
 After=gyeol.service
 
 [Service]

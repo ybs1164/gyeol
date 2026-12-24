@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 5×5 제한 없는 학습 한 묶음: 갈색 4장 바람개비(↑→ / ←↓)에서 초록부터, 총 29장으로 자가대국 학습.
+# 5×5 제한 없는 학습 한 묶음: 판 가운데 갈색(백) 1장에서 초록(흑, 선공)부터, 총 29장으로 자가대국 학습.
 # 선후공 유불리가 50%에 가까운 시작 배치·총 장수를 찾는 실험이다. 배포 모델·매일 밤 학습 회차와 따로 돈다. 모델을 배포하지 않는다.
 # gyeol-opening.service 가 gyeol-train 계정, 가장 낮은 CPU 우선순위로 실행하고, 매일 밤 회차가 시작되면 멈춘다.
 # 2026-12-09 까지의 2장 배치 탐색 학습(facing-free-start)은 $DATA/opening 에,
@@ -17,7 +17,7 @@ KEEP=${OPENING_KEEP:-10}                  # 남길 후보·채택 체크포인�
 
 export PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TQDM_DISABLE=1
 py="$VENV/bin/python"
-export GYEOL_START=${OPENING_START:-pinwheel} GYEOL_TOTAL_TILES=${OPENING_TOTAL:-29}
+export GYEOL_START=${OPENING_START:-one-brown} GYEOL_TOTAL_TILES=${OPENING_TOTAL:-29}
 base="$DATA/open-board-$GYEOL_START-$GYEOL_TOTAL_TILES"  # 규칙마다 폴더를 나눠 기록이 섞이지 않게 한다
 run="$base/run"
 source_model="$DATA/open-board/run/best.pth.tar"
